@@ -34,22 +34,21 @@ jobs:
         working-directory: website
         run: npm run build
 
-      # Ships to the VPS through the write-only rrsync jail (docs dir only).
-      - name: Deploy to VPS
-        env:
-          DEPLOY_KEY: ${{ secrets.DOCS_DEPLOY_KEY }}
+      # Ships to Cloudflare: the assets-only Worker manuals-jedeye, which the hub Worker
+      # arianesline-manuals (repo SebKister/arianesline-wp, workers/manuals) serves at
+      # manuals.arianesline.com/jedeye/ over a service binding. This repo can only replace
+      # its own Worker, never another product's. Config: wrangler.toml at the repo root.
+      - name: Stage build under /jedeye/
         run: |
-          mkdir -p ~/.ssh
-          # Strip CR: a key pasted into the secret from a Windows editor arrives
-          # CRLF-terminated, which OpenSSH rejects with "error in libcrypto".
-          printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          # Fail with something actionable rather than an opaque libcrypto error.
-          # -y derives the public key, so this validates the private key without
-          # printing any of it.
-          if ! ssh-keygen -y -f ~/.ssh/deploy_key >/dev/null 2>&1; then
-            echo "::error::DOCS_DEPLOY_KEY is not a valid OpenSSH private key. Set it from the key file so its newlines survive, e.g. 'gh secret set DOCS_DEPLOY_KEY --repo <repo> < deploy_key'. A PuTTY .ppk must be converted first."
-            exit 1
-          fi
-          ssh-keyscan -t ed25519 51.161.35.92 >> ~/.ssh/known_hosts 2>/dev/null
-          rsync -az --delete -e "ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes" website/build/ aline@51.161.35.92:/jedeye
+          rm -rf dist && mkdir dist
+          cp -a website/build/ dist/jedeye
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: efd5ceb3ed5eaeb84e10a3a15e1105e2
+        run: npx --yes wrangler@4 deploy
